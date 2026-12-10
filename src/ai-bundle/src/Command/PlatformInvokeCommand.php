@@ -112,7 +112,7 @@ final class PlatformInvokeCommand extends Command
             $result = $platform->invoke($model, $messages)->getResult();
 
             if ($result instanceof TextResult) {
-                $io->writeln('<info>Response:</info> '.$result->getContent());
+                $io->writeln('<info>Response:</info> '.ConsoleText::toPlainText($result->getContent()));
             } else {
                 $io->error('Unexpected response type from platform');
 

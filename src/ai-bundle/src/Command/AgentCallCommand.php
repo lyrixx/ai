@@ -152,7 +152,7 @@ final class AgentCallCommand extends Command
                 if ($result instanceof TextResult) {
                     $io->write('<fg=yellow>Assistant</>:');
                     $io->writeln('');
-                    $io->writeln($result->getContent());
+                    $io->writeln(ConsoleText::toPlainText($result->getContent()));
                     $io->newLine();
 
                     $messages = $execution->getMessages();

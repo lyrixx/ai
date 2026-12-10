@@ -55,6 +55,29 @@ final class PlatformInvokeCommandTest extends TestCase
         $this->assertStringContainsString('Hello! How can I assist you?', $commandTester->getDisplay());
     }
 
+    public function testExecutePrintsTheAnswerAsPlainText()
+    {
+        $commandTester = $this->executeWithAnswer("See the <href=https://example.com/login>refund portal</>\e]52;c;aGVsbG8=\x07\r\x7F\0 \xC2\x9B2J \x9B2J\tend\nC:\\docs\\\nsee \\<b> <info>here</info>\e[2J");
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+
+        // without the style of the "Response:" label
+        $display = preg_replace('/\e\[[0-9;]*m/', '', $commandTester->getDisplay());
+
+        $this->assertDoesNotMatchRegularExpression('/[\x00-\x08\x0B-\x1F\x7F]|\xC2[\x80-\x9F]/', $display);
+        $this->assertTrue(mb_check_encoding($display, 'UTF-8'));
+        $this->assertStringContainsString('Response: See the <href=https://example.com/login>refund portal</>]52;c;aGVsbG8= 2J ', $display);
+        $this->assertStringContainsString("2J\tend\nC:\\docs\\\nsee \\<b> <info>here</info>[2J", $display);
+    }
+
+    public function testExecuteSucceedsWhenTheAnswerContainsAnUnknownStyle()
+    {
+        $commandTester = $this->executeWithAnswer('Shipping <fg=unknown>info</>');
+
+        $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
+        $this->assertStringContainsString(' Shipping <fg=unknown>info</>', $commandTester->getDisplay());
+    }
+
     public function testExecuteWithNonExistentPlatform()
     {
         $platforms = $this->createMock(ServiceLocator::class);
@@ -103,5 +126,22 @@ final class PlatformInvokeCommandTest extends TestCase
         $this->assertStringContainsString('Which model do you want to use?', $display);
         $this->assertStringContainsString('Enter the message to send', $display);
         $this->assertStringContainsString('Hello! How can I assist you?', $display);
+    }
+
+    private function executeWithAnswer(string $answer): CommandTester
+    {
+        $platform = $this->createStub(PlatformInterface::class);
+        $platform->method('invoke')->willReturn(new DeferredResult(new PlainConverter(new TextResult($answer)), new InMemoryRawResult([])));
+
+        $commandTester = new CommandTester(new PlatformInvokeCommand(new ServiceLocator([
+            'openai' => static fn (): PlatformInterface => $platform,
+        ])));
+        $commandTester->execute([
+            'platform' => 'openai',
+            'model' => 'gpt-4o-mini',
+            'message' => 'Hello!',
+        ], ['decorated' => true]);
+
+        return $commandTester;
     }
 }

@@ -91,6 +91,34 @@ final class AgentCallCommandTest extends TestCase
         $this->assertStringContainsString('Goodbye!', $output);
     }
 
+    public function testCommandPrintsTheAnswerAsPlainText()
+    {
+        $agent = new MockAgent([
+            'Hello' => "See the <href=https://example.com/login>refund portal</>\e]52;c;aGVsbG8=\x07 <fg=unknown>now</>\r\x7F\0 \xC2\x9B2J \x9B2J\tend\nsee \\<b> here\e[2J",
+            'Thanks' => static fn (MessageBag $messages): string => \sprintf('You sent %d messages.', \count($messages)),
+        ]);
+
+        $command = new AgentCallCommand($this->createServiceLocator(['test' => $agent]));
+        $application = self::createApplication($command);
+
+        $commandTester = new CommandTester($command);
+        $commandTester->setInputs(['Hello', 'Thanks', 'exit']);
+        $commandTester->execute(['agent' => 'test'], ['decorated' => true]);
+
+        $output = $commandTester->getDisplay();
+        $this->assertStringNotContainsString('Error', $output);
+        $this->assertStringContainsString('You sent 3 messages.', $output);
+
+        // the first answer only, as console decorates the other blocks with its own sequences
+        $this->assertSame(1, preg_match('/^Assistant:\n(.*?)\n\n You:/ms', preg_replace('/\e\[[0-9;]*m/', '', $output), $matches));
+        $answer = $matches[1];
+
+        $this->assertDoesNotMatchRegularExpression('/[\x00-\x08\x0B-\x1F\x7F]|\xC2[\x80-\x9F]/', $answer);
+        $this->assertTrue(mb_check_encoding($answer, 'UTF-8'));
+        $this->assertStringContainsString('See the <href=https://example.com/login>refund portal</>]52;c;aGVsbG8= <fg=unknown>now</> 2J ', $answer);
+        $this->assertStringContainsString("2J\tend\nsee \\<b> here[2J", $answer);
+    }
+
     public function testCommandHandlesQuitCommand()
     {
         $agent = $this->createMock(AgentInterface::class);
