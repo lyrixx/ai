@@ -14,12 +14,14 @@ namespace Symfony\AI\AiBundle\Tests\Command;
 use PHPUnit\Framework\TestCase;
 use Symfony\AI\AiBundle\Command\PlatformInvokeCommand;
 use Symfony\AI\AiBundle\Exception\InvalidArgumentException;
+use Symfony\AI\AiBundle\Exception\RuntimeException;
 use Symfony\AI\Platform\PlainConverter;
 use Symfony\AI\Platform\PlatformInterface;
 use Symfony\AI\Platform\Result\DeferredResult;
 use Symfony\AI\Platform\Result\InMemoryRawResult;
 use Symfony\AI\Platform\Result\TextResult;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\DependencyInjection\ServiceLocator;
 
@@ -76,6 +78,35 @@ final class PlatformInvokeCommandTest extends TestCase
 
         $this->assertSame(Command::SUCCESS, $commandTester->getStatusCode());
         $this->assertStringContainsString(' Shipping <fg=unknown>info</>', $commandTester->getDisplay());
+    }
+
+    public function testExecutePrintsTheErrorAsPlainText()
+    {
+        $restoreIniSettings = self::showStringArgumentsInTraces();
+
+        try {
+            $platform = $this->createStub(PlatformInterface::class);
+            $platform->method('invoke')->willThrowException(self::createExceptionWithTags());
+
+            $commandTester = new CommandTester(new PlatformInvokeCommand(new ServiceLocator([
+                'openai' => static fn (): PlatformInterface => $platform,
+            ])));
+            $commandTester->execute([
+                'platform' => 'openai',
+                'model' => 'gpt-4o-mini',
+                'message' => 'Hello!',
+            ], ['verbosity' => OutputInterface::VERBOSITY_VERBOSE]);
+        } finally {
+            $restoreIniSettings();
+        }
+
+        $this->assertSame(Command::FAILURE, $commandTester->getStatusCode());
+
+        $output = $commandTester->getDisplay();
+
+        $this->assertDoesNotMatchRegularExpression('/[\x00-\x08\x0B-\x1F\x7F]/', $output);
+        $this->assertStringContainsString('Error: Quota <fg=unknown>exceeded</>]52;c;aGVsbG8=[2J', $output);
+        $this->assertStringContainsString("('<fg=unknown>now...')", $output);
     }
 
     public function testExecuteWithNonExistentPlatform()
@@ -143,5 +174,27 @@ final class PlatformInvokeCommandTest extends TestCase
         ], ['decorated' => true]);
 
         return $commandTester;
+    }
+
+    private static function createExceptionWithTags(): RuntimeException
+    {
+        // the argument shows up in the trace
+        return (static fn (string $answer): RuntimeException => new RuntimeException("Quota <fg=unknown>exceeded</>\e]52;c;aGVsbG8=\x07\e[2J"))('<fg=unknown>now</>');
+    }
+
+    /**
+     * Like the development php.ini.
+     *
+     * @return \Closure(): void the function that restores the previous settings
+     */
+    private static function showStringArgumentsInTraces(): \Closure
+    {
+        $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+        $stringParamMaxLength = ini_set('zend.exception_string_param_max_len', '15');
+
+        return static function () use ($ignoreArgs, $stringParamMaxLength): void {
+            ini_set('zend.exception_ignore_args', $ignoreArgs);
+            ini_set('zend.exception_string_param_max_len', $stringParamMaxLength);
+        };
     }
 }
